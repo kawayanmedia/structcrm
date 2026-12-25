@@ -68,7 +68,8 @@ test('inspects supported CAD geometry, layers, layouts, properties, and units', 
         ->and($inspection['unit_confirmed'])->toBeFalse()
         ->and(array_column($inspection['layers'], 'name'))->toContain('Walls', 'Frozen')
         ->and($inspection['layers'][1]['visible'])->toBeFalse()
-        ->and($inspection['layouts'])->toContain('Model', 'Sheet1')
+        ->and($inspection['layouts'])->toContain('Model')
+        ->and($inspection['layouts'])->toContain('Sheet1')
         ->and($entities)->toHaveCount(9)
         ->and($entities['L1']['geometry']['points'])->toBe([
             ['x' => 0.0, 'y' => 0.0],

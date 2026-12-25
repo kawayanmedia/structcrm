@@ -94,6 +94,8 @@ Route::middleware('auth')->group(function () {
     Route::livewire('estimates/create', 'estimates.create')->name('estimates.create');
     Route::livewire('estimates/{estimate}/edit', 'estimates.edit')->name('estimates.edit');
     Route::livewire('takeoff-drawings/{drawing}/inspector', 'takeoff.inspector')->name('takeoff-drawings.inspector');
+    Route::get('takeoff-drawings/{drawing}/preview', [DrawingController::class, 'preview'])
+        ->name('takeoff-drawings.preview');
     Route::post('takeoff-drawings/{drawing}/units', [DrawingController::class, 'confirmUnits'])
         ->middleware('throttle:20,1')
         ->name('takeoff-drawings.confirm-units');

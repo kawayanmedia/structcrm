@@ -15,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
@@ -122,6 +123,29 @@ final class DrawingController extends Controller
         return $disk->download($drawing->storage_path, $drawing->original_filename, [
             'Content-Type' => 'application/octet-stream',
             'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function preview(Drawing $drawing): BinaryFileResponse
+    {
+        $this->authorize('view', $drawing);
+
+        $contentType = [
+            'pdf' => 'application/pdf',
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+        ][$drawing->format] ?? null;
+        abort_unless($contentType !== null, Response::HTTP_NOT_FOUND);
+
+        $disk = Storage::disk($drawing->storage_disk);
+        abort_unless($disk->exists($drawing->storage_path), Response::HTTP_NOT_FOUND);
+
+        return response()->file($disk->path($drawing->storage_path), [
+            'Content-Type' => $contentType,
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'",
         ]);
     }
 

@@ -4,7 +4,6 @@ if (root && root.dataset.format === 'dxf' && root.dataset.status === 'complete')
     const inspection = JSON.parse(root.dataset.inspection || '{}');
     const svgNamespace = 'http://www.w3.org/2000/svg';
     const canvas = document.querySelector('#cad-canvas');
-    const svg = document.querySelector('#cad-svg');
     const world = document.querySelector('#cad-world');
     const layoutSelect = document.querySelector('#cad-layout');
     const layerList = document.querySelector('#cad-layers');
@@ -68,7 +67,7 @@ if (root && root.dataset.format === 'dxf' && root.dataset.status === 'complete')
         if (color < 0) {
             return '#64748b';
         }
-        return palette[(color - 1) % palette.length] || palette[0];
+        return palette[color % palette.length] || palette[0];
     };
 
     const entityPoints = (entity) => {
@@ -76,10 +75,29 @@ if (root && root.dataset.format === 'dxf' && root.dataset.status === 'complete')
         const center = entity.geometry?.center;
         const radius = entity.geometry?.radius;
         if (center && Number.isFinite(radius) && radius > 0) {
-            points.push(
-                { x: center.x - radius, y: center.y - radius },
-                { x: center.x + radius, y: center.y + radius },
-            );
+            let angles = [];
+            if (entity.type === 'CIRCLE') {
+                angles = [0, 90, 180, 270];
+            } else if (entity.type === 'ARC'
+                && Number.isFinite(entity.geometry.start_angle)
+                && Number.isFinite(entity.geometry.end_angle)) {
+                const start = entity.geometry.start_angle;
+                const sweep = ((entity.geometry.end_angle - start) % 360 + 360) % 360;
+                angles = [start, entity.geometry.end_angle];
+                [0, 90, 180, 270].forEach((angle) => {
+                    const offset = ((angle - start) % 360 + 360) % 360;
+                    if (offset <= sweep) {
+                        angles.push(angle);
+                    }
+                });
+            }
+            angles.forEach((angle) => {
+                const radians = angle * Math.PI / 180;
+                points.push({
+                    x: center.x + Math.cos(radians) * radius,
+                    y: center.y + Math.sin(radians) * radius,
+                });
+            });
         }
         return points;
     };
@@ -139,7 +157,7 @@ if (root && root.dataset.format === 'dxf' && root.dataset.status === 'complete')
             'data-select-entity': 'true',
             class: `cad-entity${entity.linked_candidate ? ' cad-entity-linked' : ''}`,
             stroke: entity.linked_candidate ? '#34d399' : colorForLayer(entity.layer),
-            'stroke-width': 1.5 / view.scale,
+            'stroke-width': 1.5,
             fill: 'none',
             'vector-effect': 'non-scaling-stroke',
         });
@@ -175,7 +193,8 @@ if (root && root.dataset.format === 'dxf' && root.dataset.status === 'complete')
                 cy: geometry.center.y,
                 r: geometry.radius,
             }));
-        } else if (entity.type === 'ARC' && geometry.center && geometry.radius > 0) {
+        } else if (entity.type === 'ARC' && geometry.center && geometry.radius > 0
+            && Number.isFinite(geometry.start_angle) && Number.isFinite(geometry.end_angle)) {
             const start = Number(geometry.start_angle || 0) * Math.PI / 180;
             const end = Number(geometry.end_angle || 0) * Math.PI / 180;
             const startPoint = {
@@ -391,6 +410,7 @@ if (root && root.dataset.format === 'dxf' && root.dataset.status === 'complete')
     });
 
     document.querySelector('#cad-entity-count').textContent = `${inspection.entity_count || entities.length} entities · ${entities.length} inspected`;
+    document.querySelector('#cad-linked-legend').classList.toggle('hidden', !entities.some((entity) => entity.linked_candidate));
 
     const detectedUnit = document.querySelector('#cad-unit');
     detectedUnit.value = scaleFactors[inspection.unit] ? inspection.unit : 'custom';

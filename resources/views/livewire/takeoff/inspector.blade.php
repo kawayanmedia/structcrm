@@ -44,8 +44,24 @@ new #[Layout('layouts.app')] class extends Component {
     </div>
 
     @if ($drawing->format !== 'dxf')
-        <div class="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            This {{ strtoupper($drawing->format) }} is available as a visual review fallback. Geometry inspection is available for DXF drawings.
+        <div class="mt-5 space-y-4">
+            <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                This {{ strtoupper($drawing->format) }} is a visual review fallback. Geometry inspection is available for DXF drawings.
+            </div>
+            @if ($drawing->format === 'pdf')
+                <iframe
+                    src="{{ route('takeoff-drawings.preview', $drawing) }}"
+                    title="PDF drawing preview"
+                    sandbox
+                    class="h-[70vh] min-h-[32rem] w-full rounded-xl bg-white shadow-sm ring-1 ring-gray-900/5"
+                ></iframe>
+            @else
+                <img
+                    src="{{ route('takeoff-drawings.preview', $drawing) }}"
+                    alt="Drawing preview for {{ $drawing->original_filename }}"
+                    class="max-h-[70vh] max-w-full rounded-xl bg-white object-contain shadow-sm ring-1 ring-gray-900/5"
+                >
+            @endif
         </div>
     @elseif ($drawing->parse_status !== Drawing::STATUS_COMPLETE)
         <div class="mt-5 rounded-xl border border-gray-200 bg-white p-5 text-sm text-gray-700 shadow-sm">
@@ -76,7 +92,10 @@ new #[Layout('layouts.app')] class extends Component {
                         <button id="cad-zoom-in" type="button" class="rounded-md px-2 py-1 text-sm text-gray-200 hover:bg-white/10" aria-label="Zoom in">+</button>
                         <button id="cad-fit" type="button" class="rounded-md px-3 py-1 text-xs font-medium text-gray-200 hover:bg-white/10">Fit drawing</button>
                     </div>
-                    <span id="cad-entity-count" class="text-xs text-gray-400"></span>
+                    <div class="flex items-center gap-3">
+                        <span id="cad-linked-legend" class="hidden text-xs text-emerald-300">Green entities are linked to takeoff candidates</span>
+                        <span id="cad-entity-count" class="text-xs text-gray-400"></span>
+                    </div>
                 </div>
                 <div id="cad-canvas" class="cad-canvas relative h-[34rem] min-h-[24rem] w-full overflow-hidden" aria-label="Interactive drawing canvas">
                     <svg id="cad-svg" class="h-full w-full select-none" role="img" aria-label="DXF model-space drawing">

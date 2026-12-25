@@ -175,6 +175,7 @@ final class DxfParser
         $hasNonPlanarGeometry = false;
         $hasUnexpandedBlocks = false;
         $hasHatchPatterns = false;
+        $hasInvalidGeometry = false;
         $supportedTypes = ['LINE', 'LWPOLYLINE', 'POLYLINE', 'ARC', 'CIRCLE', 'HATCH', 'INSERT', 'DIMENSION', 'TEXT', 'MTEXT'];
 
         foreach ($drawing['records'] as $index => $record) {
@@ -234,6 +235,14 @@ final class DxfParser
             }
 
             $geometry = $this->geometry($type, $groups, $polylinePoints);
+            $hasInvalidGeometry = $hasInvalidGeometry || match ($type) {
+                'LINE' => count($geometry['points']) < 2,
+                'LWPOLYLINE', 'POLYLINE', 'HATCH', 'DIMENSION' => $geometry['points'] === [],
+                'ARC' => $geometry['center'] === null || $geometry['radius'] === null || $geometry['radius'] <= 0
+                    || $geometry['start_angle'] === null || $geometry['end_angle'] === null,
+                'CIRCLE' => $geometry['center'] === null || $geometry['radius'] === null || $geometry['radius'] <= 0,
+                default => $geometry['points'] === [],
+            };
             foreach ($this->geometryPoints($geometry) as $point) {
                 $coordinates[] = $point;
             }
@@ -272,6 +281,9 @@ final class DxfParser
         }
         if ($hasHatchPatterns) {
             $warnings[] = 'Hatches show their available boundary points, not pattern fills.';
+        }
+        if ($hasInvalidGeometry) {
+            $warnings[] = 'Some supported entities are missing valid 2D coordinates and may not render.';
         }
         foreach ($unsupported as $type => $count) {
             $warnings[] = "{$count} unsupported {$type} entities are not rendered.";
@@ -455,14 +467,14 @@ final class DxfParser
                 }
             }
             foreach ($angles as $angle) {
-                    $radians = deg2rad($angle);
-                    $point = [
-                        'x' => $center['x'] + cos($radians) * $radius,
-                        'y' => $center['y'] + sin($radians) * $radius,
-                    ];
-                    if (is_finite($point['x']) && is_finite($point['y'])) {
-                        $points[] = $point;
-                    }
+                $radians = deg2rad($angle);
+                $point = [
+                    'x' => $center['x'] + cos($radians) * $radius,
+                    'y' => $center['y'] + sin($radians) * $radius,
+                ];
+                if (is_finite($point['x']) && is_finite($point['y'])) {
+                    $points[] = $point;
+                }
             }
         }
 

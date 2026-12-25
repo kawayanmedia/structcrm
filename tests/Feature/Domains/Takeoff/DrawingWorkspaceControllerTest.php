@@ -143,6 +143,11 @@ test('PDF and image uploads use the review fallback and malformed DXF receives a
         'file' => UploadedFile::fake()->createWithContent('plan.pdf', "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF"),
     ])->assertCreated();
     expect($pdfResponse->json('parse_status'))->toBe(Drawing::STATUS_REVIEW_REQUIRED);
+    $pdfDrawing = Drawing::query()->findOrFail($pdfResponse->json('id'));
+    $this->get('/takeoff-drawings/'.$pdfDrawing->uuid.'/preview')
+        ->assertOk()
+        ->assertHeader('content-type', 'application/pdf')
+        ->assertHeader('x-content-type-options', 'nosniff');
 
     $image = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', true);
     $imageResponse = $this->post('/api/takeoff-workspaces/'.$workspace->uuid.'/drawings', [
@@ -150,6 +155,10 @@ test('PDF and image uploads use the review fallback and malformed DXF receives a
         'file' => UploadedFile::fake()->createWithContent('thumbnail.png', $image),
     ])->assertCreated();
     expect($imageResponse->json('parse_status'))->toBe(Drawing::STATUS_REVIEW_REQUIRED);
+    $imageDrawing = Drawing::query()->findOrFail($imageResponse->json('id'));
+    $this->get('/takeoff-drawings/'.$imageDrawing->uuid.'/preview')
+        ->assertOk()
+        ->assertHeader('content-type', 'image/png');
 
     $invalidDxfResponse = $this->post('/api/takeoff-workspaces/'.$workspace->uuid.'/drawings', [
         'title' => 'Broken plan',
@@ -219,6 +228,7 @@ test('only authorized tenant users can list, download, or retry drawings', funct
     $this->get('/api/takeoff-drawings/'.$drawingB->uuid.'/download')->assertNotFound();
     $this->postJson('/api/takeoff-drawings/'.$drawingB->uuid.'/retry')->assertNotFound();
     $this->get('/takeoff-drawings/'.$drawingB->uuid.'/inspector')->assertNotFound();
+    $this->get('/takeoff-drawings/'.$drawingB->uuid.'/preview')->assertNotFound();
     $this->postJson('/takeoff-drawings/'.$drawingB->uuid.'/units', [
         'unit' => 'mm',
         'metres_per_unit' => 0.001,
@@ -250,11 +260,11 @@ test('DXF parsing captures format version and unresolved external dependencies',
         ->and($drawing->metadata['inspection']['unit'])->toBe('mm')
         ->and($drawing->metadata['inspection']['unit_confirmed'])->toBeFalse()
         ->and($drawing->metadata['inspection']['entities'][0]['handle'])->toBe('10')
-        ->and($drawing->metadata['inspection']['extents'])->toBe([
-            'min_x' => 0.0,
-            'min_y' => 0.0,
-            'max_x' => 3.0,
-            'max_y' => 4.0,
+        ->and($drawing->metadata['inspection']['extents'])->toEqual([
+            'min_x' => 0,
+            'min_y' => 0,
+            'max_x' => 3,
+            'max_y' => 4,
         ])
         ->and($drawing->dependencies)->toBe([
             ['type' => 'xref', 'reference' => 'external.dxf', 'status' => 'missing'],
