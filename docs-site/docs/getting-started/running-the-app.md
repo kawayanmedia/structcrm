@@ -17,7 +17,7 @@ Runs four processes with `concurrently` and kills them together:
 | Process | Command | Purpose |
 | :--- | :--- | :--- |
 | `server` | `php artisan serve` | Application at [http://localhost:8000](http://localhost:8000) |
-| `queue` | `php artisan queue:listen --tries=1 --timeout=0` | Sends queued mail (invitations, marketing) |
+| `queue` | `php artisan queue:listen --queue=default,cad-parsing --tries=1 --timeout=0` | Sends queued mail and processes DXF imports |
 | `logs` | `php artisan pail --timeout=0` | Live log output |
 | `vite` | `npm run dev` | Hot module replacement for assets |
 
@@ -26,7 +26,7 @@ Runs four processes with `concurrently` and kills them together:
 ```bash
 php artisan serve                 # app only
 npm run dev                       # assets with HMR
-php artisan queue:work            # production-style worker
+php artisan queue:work --queue=default,cad-parsing
 php artisan schedule:work         # run the scheduler locally
 ```
 
@@ -58,9 +58,11 @@ login.
 
 ## Queues in development
 
-With `QUEUE_CONNECTION=database`, mail is queued. If no worker is running, invitations and
-marketing emails sit in the `jobs` table. Either run `composer run dev` (which starts a
-worker) or use `QUEUE_CONNECTION=sync` while debugging mail.
+With `QUEUE_CONNECTION=database`, mail and DXF parsing are queued. If no worker is running,
+invitations, marketing emails, and imports sit in the `jobs` table. Either run
+`composer run dev` or use `QUEUE_CONNECTION=sync` while debugging. Production should run the
+`cad-parsing` queue separately with the resource limits in the
+[queue operations guide](/docs/operations/queues-and-cache).
 
 ## Tests
 

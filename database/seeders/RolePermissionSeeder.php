@@ -38,6 +38,7 @@ class RolePermissionSeeder extends Seeder
         'manage_leads',
         'manage_documents',
         'manage_photos',
+        'manage_takeoff_workspaces',
         'manage_daily_logs',
         'manage_time_entries',
         'manage_equipment',
@@ -59,9 +60,10 @@ class RolePermissionSeeder extends Seeder
             'manage_projects', 'manage_contracts', 'manage_boq', 'manage_budgets',
             'manage_progress_reports', 'manage_billings', 'manage_tasks', 'manage_estimates',
             'manage_change_orders', 'manage_invoices', 'manage_clients', 'manage_leads',
-            'manage_documents', 'manage_photos', 'manage_daily_logs', 'manage_time_entries',
+            'manage_documents', 'manage_photos', 'manage_takeoff_workspaces',
+            'manage_daily_logs', 'manage_time_entries',
         ]);
-        $this->role('engineer', ['manage_documents', 'manage_photos', 'manage_daily_logs']);
+        $this->role('engineer', ['manage_documents', 'manage_photos', 'manage_takeoff_workspaces', 'manage_daily_logs']);
         $this->role('foreman', ['manage_photos', 'manage_daily_logs', 'manage_time_entries']);
         $this->role('staff', ['manage_time_entries']);
         $this->role('accountant', [
@@ -71,7 +73,7 @@ class RolePermissionSeeder extends Seeder
         $this->role('quantity_surveyor', [
             'manage_projects', 'manage_contracts', 'manage_cost_codes', 'manage_boq',
             'manage_budgets', 'manage_progress_reports', 'manage_billings',
-            'manage_change_orders', 'manage_clients', 'manage_documents',
+            'manage_change_orders', 'manage_clients', 'manage_documents', 'manage_takeoff_workspaces',
         ]);
     }
 

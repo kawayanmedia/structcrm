@@ -14,17 +14,21 @@ description: Queued notifications and mail, observers, events and the scheduler.
 | `Sales\Notifications\ClientInvitation` | Yes (`ShouldQueue`) | Client portal invitation |
 | `Marketing\Mail\MarketingEmail` | Sent directly by the command | Daily campaign run |
 | `Marketing\Jobs\SyncResendContactJob` | Yes | `Registered` event with marketing consent |
+| `Takeoff\Jobs\ProcessDrawingImport` | Yes (`cad-parsing`) | DXF upload or retry |
 
 With `QUEUE_CONNECTION=database` (the default) nothing is sent until a worker runs:
 
 ```bash
-php artisan queue:work            # long-running worker
-php artisan queue:listen          # dev, reloads code per job
+php artisan queue:work --queue=default --tries=3
+php artisan queue:work --queue=cad-parsing --tries=3 --timeout=20 --memory=128
+php artisan queue:listen --queue=default,cad-parsing
 php artisan queue:failed          # inspect failures
 php artisan queue:retry all
 ```
 
-In tests `QUEUE_CONNECTION=sync` is configured in `phpunit.xml`, so jobs run inline.
+Run the CAD command as a separate worker; DXF parsing is limited to 128 MiB and 20 seconds.
+Keep the connection's `retry_after` greater than the job timeout. In tests
+`QUEUE_CONNECTION=sync` is configured in `phpunit.xml`, so jobs run inline.
 
 ## Observers
 

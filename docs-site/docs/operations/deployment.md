@@ -18,7 +18,9 @@ description: Ship StructCRM to Laravel Cloud or a plain Linux server.
 1. Connect the repository and create an environment.
 2. Build command: `composer install --no-dev --optimize-autoloader && npm ci && npm run build`
 3. Deploy command: `php artisan migrate --force`
-4. Add a **worker** (`php artisan queue:work --tries=3`) and enable the **scheduler**.
+4. Add a default queue worker (`php artisan queue:work --queue=default --tries=3`) and a
+   dedicated CAD worker (`php artisan queue:work --queue=cad-parsing --tries=3 --timeout=20
+   --memory=128`), then enable the **scheduler**.
 5. Set environment variables (see [Environment variables](/docs/operations/environment-variables)).
 6. Attach a database and a writable storage volume.
 

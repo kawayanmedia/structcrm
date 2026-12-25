@@ -23,6 +23,8 @@ use App\Domains\Sales\Controllers\InvoiceController;
 use App\Domains\Sales\Controllers\LeadController;
 use App\Domains\Sales\Controllers\PurchaseOrderController;
 use App\Domains\Sales\Controllers\SupplierController;
+use App\Domains\Takeoff\Controllers\DrawingController;
+use App\Domains\Takeoff\Controllers\DrawingWorkspaceController;
 use App\Http\Controllers\Ai\AssistantController;
 use App\Http\Controllers\Auth\ApiTokenController;
 use Illuminate\Support\Facades\Route;
@@ -39,6 +41,18 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
         ->name('api.assistant');
 
     Route::name('api.')->group(function () {
+        Route::get('takeoff-workspaces', [DrawingWorkspaceController::class, 'index'])->name('takeoff-workspaces.index');
+        Route::post('takeoff-workspaces', [DrawingWorkspaceController::class, 'store'])->name('takeoff-workspaces.store');
+        Route::get('takeoff-workspaces/{workspace}', [DrawingWorkspaceController::class, 'show'])->name('takeoff-workspaces.show');
+        Route::get('takeoff-workspaces/{workspace}/drawings', [DrawingController::class, 'index'])->name('takeoff-workspaces.drawings.index');
+        Route::post('takeoff-workspaces/{workspace}/drawings', [DrawingController::class, 'store'])->name('takeoff-workspaces.drawings.store')
+            ->middleware('throttle:10,1');
+        Route::get('takeoff-drawings/{drawing}', [DrawingController::class, 'show'])->name('takeoff-drawings.show');
+        Route::get('takeoff-drawings/{drawing}/download', [DrawingController::class, 'download'])->name('takeoff-drawings.download');
+        Route::post('takeoff-drawings/{drawing}/retry', [DrawingController::class, 'retry'])
+            ->middleware('throttle:5,1')
+            ->name('takeoff-drawings.retry');
+
         Route::apiResource('companies', CompanyController::class);
         Route::apiResource('clients', ClientController::class);
         Route::apiResource('projects', ProjectController::class);

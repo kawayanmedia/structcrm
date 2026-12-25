@@ -22,7 +22,7 @@ Queued mail is the largest source of "it says sent but nothing arrived".
 Development:
 
 ```bash
-php artisan queue:listen --tries=1 --timeout=0
+php artisan queue:listen --queue=default,cad-parsing --tries=1 --timeout=0
 ```
 
 Production (Supervisor or your platform's worker feature):
@@ -30,7 +30,7 @@ Production (Supervisor or your platform's worker feature):
 ```ini
 [program:structcrm-worker]
 process_name=%(program_name)s_%(process_num)02d
-command=php /var/www/structcrm/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+command=php /var/www/structcrm/artisan queue:work --queue=default --sleep=3 --tries=3 --max-time=3600
 autostart=true
 autorestart=true
 user=www-data
@@ -38,6 +38,20 @@ numprocs=2
 redirect_stderr=true
 stdout_logfile=/var/www/structcrm/storage/logs/worker.log
 stopwaitsecs=3600
+```
+
+Run CAD imports in a separate, resource-limited worker:
+
+```ini
+[program:structcrm-cad-worker]
+command=php /var/www/structcrm/artisan queue:work --queue=cad-parsing --sleep=3 --tries=3 --timeout=20 --memory=128 --max-time=3600
+autostart=true
+autorestart=true
+user=www-data
+numprocs=1
+redirect_stderr=true
+stdout_logfile=/var/www/structcrm/storage/logs/cad-worker.log
+stopwaitsecs=30
 ```
 
 Deploy restart: run `php artisan queue:restart` after each release so workers pick up new
