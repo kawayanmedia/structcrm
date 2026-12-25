@@ -20,6 +20,27 @@ function sampleDxf(): string
     ]);
 }
 
+function sampleInspectionDxf(): string
+{
+    return implode("\n", [
+        '0', 'SECTION', '2', 'HEADER', '9', '$INSUNITS', '70', '4', '0', 'ENDSEC',
+        '0', 'SECTION', '2', 'TABLES', '0', 'LAYER', '2', 'Walls', '70', '0', '62', '1',
+        '0', 'LAYER', '2', 'Frozen', '70', '1', '62', '2', '0', 'ENDSEC',
+        '0', 'SECTION', '2', 'ENTITIES',
+        '0', 'LINE', '5', 'L1', '8', 'Walls', '10', '0', '20', '0', '11', '3', '21', '4',
+        '0', 'LWPOLYLINE', '5', 'L2', '8', 'Frozen', '70', '1', '10', '5', '20', '5', '10', '9', '20', '5',
+        '0', 'ARC', '5', 'A1', '8', 'Walls', '10', '10', '20', '10', '40', '2', '50', '0', '51', '90',
+        '0', 'CIRCLE', '5', 'C1', '8', 'Walls', '10', '20', '20', '20', '40', '3',
+        '0', 'HATCH', '5', 'H1', '8', 'Walls', '10', '1', '20', '1', '10', '4', '20', '1', '10', '4', '20', '4',
+        '0', 'INSERT', '5', 'I1', '2', 'Column', '10', '12', '20', '8',
+        '0', 'DIMENSION', '5', 'D1', '410', 'Sheet1', '10', '1', '20', '2', '11', '4', '21', '2', '1', '3.0',
+        '0', 'TEXT', '5', 'T1', '10', '0', '20', '6', '1', 'Note',
+        '0', 'MTEXT', '5', 'M1', '10', '1', '20', '6', '3', 'Multi ', '1', 'line',
+        '0', 'SPLINE', '5', 'U1', '8', 'Walls',
+        '0', 'ENDSEC', '0', 'EOF', '',
+    ]);
+}
+
 test('extracts source records and measures an explicitly selected line', function () {
     $prototype = new DxfParser;
     $drawing = $prototype->parse(sampleDxf());
@@ -35,6 +56,35 @@ test('extracts source records and measures an explicitly selected line', functio
         ->and($item['source_handle'])->toBe('10')
         ->and($item['source_pair'])->toBe($drawing['records'][3]['pair'])
         ->and($item['layer'])->toBe('Walls');
+});
+
+test('inspects supported CAD geometry, layers, layouts, properties, and units', function () {
+    $parser = new DxfParser;
+    $inspection = $parser->inspect($parser->parse(sampleInspectionDxf()), ['L1']);
+    $entities = collect($inspection['entities'])->keyBy('handle');
+
+    expect($inspection['unit'])->toBe('mm')
+        ->and($inspection['metres_per_unit'])->toBe(0.001)
+        ->and($inspection['unit_confirmed'])->toBeFalse()
+        ->and(array_column($inspection['layers'], 'name'))->toContain('Walls', 'Frozen')
+        ->and($inspection['layers'][1]['visible'])->toBeFalse()
+        ->and($inspection['layouts'])->toContain('Model', 'Sheet1')
+        ->and($entities)->toHaveCount(9)
+        ->and($entities['L1']['geometry']['points'])->toBe([
+            ['x' => 0.0, 'y' => 0.0],
+            ['x' => 3.0, 'y' => 4.0],
+        ])
+        ->and($entities['L1']['linked_candidate'])->toBeTrue()
+        ->and($entities['A1']['geometry']['center'])->toBe(['x' => 10.0, 'y' => 10.0])
+        ->and($entities['C1']['geometry']['radius'])->toBe(3.0)
+        ->and($entities['I1']['geometry']['block_name'])->toBe('Column')
+        ->and($entities['D1']['space'])->toBe('Sheet1')
+        ->and($entities['D1']['geometry']['text'])->toBe('3.0')
+        ->and($entities['T1']['geometry']['text'])->toBe('Note')
+        ->and($entities['M1']['geometry']['text'])->toBe('Multi line')
+        ->and($inspection['unsupported'])->toBe(['SPLINE' => 1])
+        ->and($inspection['extents']['max_x'])->toBe(23.0)
+        ->and($inspection['warnings'])->toContain('1 unsupported SPLINE entities are not rendered.');
 });
 
 test('rejects invalid input and unsafe selections', function () {

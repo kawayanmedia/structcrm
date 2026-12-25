@@ -141,9 +141,10 @@ final class DxfParser
 
     /**
      * @param  array{units: ?string, version: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}  $drawing
+     * @param  list<string>  $linkedCandidateHandles
      * @return array{unit: string, unit_label: string, metres_per_unit: ?float, unit_confirmed: bool, layers: list<array{name: string, color: ?int, visible: bool}>, layouts: list<string>, entities: list<array{type: string, handle: ?string, layer: string, space: string, source_pair: int, geometry: array<string, mixed>, properties: array<string, list<string>>, linked_candidate: bool}>, extents: ?array{min_x: float, min_y: float, max_x: float, max_y: float}, unsupported: array<string, int>, warnings: list<string>, entity_count: int, truncated: bool}
      */
-    public function inspect(array $drawing): array
+    public function inspect(array $drawing, array $linkedCandidateHandles = []): array
     {
         $unit = self::UNITS[$drawing['units'] ?? '0'] ?? self::UNITS['0'];
         $layers = [];
@@ -170,6 +171,10 @@ final class DxfParser
         $seenHandles = [];
         $entityCount = 0;
         $truncated = false;
+        $hasIgnoredBulges = false;
+        $hasNonPlanarGeometry = false;
+        $hasUnexpandedBlocks = false;
+        $hasHatchPatterns = false;
         $supportedTypes = ['LINE', 'LWPOLYLINE', 'POLYLINE', 'ARC', 'CIRCLE', 'HATCH', 'INSERT', 'DIMENSION', 'TEXT', 'MTEXT'];
 
         foreach ($drawing['records'] as $index => $record) {
@@ -192,6 +197,10 @@ final class DxfParser
             $entityCount++;
 
             $groups = $record['groups'];
+            $hasIgnoredBulges = $hasIgnoredBulges || array_filter($groups[42] ?? [], static fn (string $value): bool => is_numeric($value) && (float) $value !== 0.0) !== [];
+            $hasNonPlanarGeometry = $hasNonPlanarGeometry || $this->hasNonPlanarCoordinates($groups);
+            $hasUnexpandedBlocks = $hasUnexpandedBlocks || $type === 'INSERT';
+            $hasHatchPatterns = $hasHatchPatterns || $type === 'HATCH';
             $handle = $groups[5][0] ?? null;
             if ($handle === null) {
                 $warnings[] = "A {$type} entity at source pair {$record['pair']} has no handle.";
@@ -245,12 +254,24 @@ final class DxfParser
                 'source_pair' => $record['pair'],
                 'geometry' => $geometry,
                 'properties' => $properties,
-                'linked_candidate' => false,
+                'linked_candidate' => $handle !== null && in_array($handle, $linkedCandidateHandles, true),
             ];
         }
 
         if ($truncated) {
             $warnings[] = 'Only the first 5,000 supported entities are shown.';
+        }
+        if ($hasIgnoredBulges) {
+            $warnings[] = 'Polyline bulges are shown as straight segments.';
+        }
+        if ($hasNonPlanarGeometry) {
+            $warnings[] = 'Non-planar geometry is shown as a 2D XY projection.';
+        }
+        if ($hasUnexpandedBlocks) {
+            $warnings[] = 'Block inserts are shown at their insertion points; block definitions are not expanded.';
+        }
+        if ($hasHatchPatterns) {
+            $warnings[] = 'Hatches show their available boundary points, not pattern fills.';
         }
         foreach ($unsupported as $type => $count) {
             $warnings[] = "{$count} unsupported {$type} entities are not rendered.";
@@ -362,11 +383,12 @@ final class DxfParser
             : null;
 
         return [
+            'type' => $type,
             'points' => $points,
             'center' => $center,
             'radius' => $radius,
-            'start_angle' => isset($groups[50][0]) && is_numeric($groups[50][0]) ? (float) $groups[50][0] : null,
-            'end_angle' => isset($groups[51][0]) && is_numeric($groups[51][0]) ? (float) $groups[51][0] : null,
+            'start_angle' => isset($groups[50][0]) && is_numeric($groups[50][0]) && is_finite((float) $groups[50][0]) ? (float) $groups[50][0] : null,
+            'end_angle' => isset($groups[51][0]) && is_numeric($groups[51][0]) && is_finite((float) $groups[51][0]) ? (float) $groups[51][0] : null,
             'closed' => in_array($type, ['LWPOLYLINE', 'POLYLINE', 'HATCH'], true)
                 && (((int) ($groups[70][0] ?? 0) & 1) === 1 || $type === 'HATCH'),
             'text' => mb_substr(implode('', array_merge($groups[3] ?? [], $groups[1] ?? [])), 0, 4000),
@@ -420,20 +442,52 @@ final class DxfParser
         $radius = $geometry['radius'];
 
         if (is_array($center) && is_float($radius) && $radius > 0) {
-            $points[] = ['x' => $center['x'] - $radius, 'y' => $center['y'] - $radius];
-            $points[] = ['x' => $center['x'] + $radius, 'y' => $center['y'] + $radius];
-            if ($geometry['start_angle'] !== null && $geometry['end_angle'] !== null) {
-                foreach ([$geometry['start_angle'], $geometry['end_angle']] as $angle) {
+            $angles = $geometry['type'] === 'CIRCLE' ? [0.0, 90.0, 180.0, 270.0] : [];
+            if ($geometry['type'] === 'ARC' && $geometry['start_angle'] !== null && $geometry['end_angle'] !== null) {
+                $start = $geometry['start_angle'];
+                $sweep = fmod($geometry['end_angle'] - $start + 360.0, 360.0);
+                $angles = [$start, $geometry['end_angle']];
+                foreach ([0.0, 90.0, 180.0, 270.0] as $cardinalAngle) {
+                    $offset = fmod($cardinalAngle - $start + 360.0, 360.0);
+                    if ($offset <= $sweep) {
+                        $angles[] = $cardinalAngle;
+                    }
+                }
+            }
+            foreach ($angles as $angle) {
                     $radians = deg2rad($angle);
-                    $points[] = [
+                    $point = [
                         'x' => $center['x'] + cos($radians) * $radius,
                         'y' => $center['y'] + sin($radians) * $radius,
                     ];
+                    if (is_finite($point['x']) && is_finite($point['y'])) {
+                        $points[] = $point;
+                    }
+            }
+        }
+
+        return array_values(array_filter(
+            $points,
+            static fn (array $point): bool => is_finite($point['x']) && is_finite($point['y']),
+        ));
+    }
+
+    /**
+     * @param  array<int, list<string>>  $groups
+     */
+    private function hasNonPlanarCoordinates(array $groups): bool
+    {
+        foreach (range(30, 38) as $code) {
+            foreach ($groups[$code] ?? [] as $value) {
+                if (is_numeric($value) && is_finite((float) $value) && (float) $value !== 0.0) {
+                    return true;
                 }
             }
         }
 
-        return $points;
+        return ($groups[210][0] ?? '0') !== '0'
+            || ($groups[220][0] ?? '0') !== '0'
+            || (isset($groups[230][0]) && (float) $groups[230][0] !== 1.0);
     }
 
     /**
