@@ -2,23 +2,25 @@
 
 declare(strict_types=1);
 
-namespace App\Domains\Sales\Services;
+namespace App\Domains\Takeoff\Services;
 
 use InvalidArgumentException;
 
 /**
- * Offline experiment only: this is not a production DXF parser or an estimate writer.
+ * Parse bounded ASCII DXF records and measure explicitly selected supported entities.
  */
-final class DxfTakeoffPrototype
+final class DxfParser
 {
     private const MAX_BYTES = 1_048_576;
 
+    private const MAX_GROUP_PAIRS = 25_000;
+
     /**
-     * @return array{units: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}
+     * @return array{units: ?string, version: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}
      */
     public function parse(string $dxf): array
     {
-        if (strlen($dxf) > self::MAX_BYTES || str_contains($dxf, "\0")) {
+        if (strlen($dxf) > self::MAX_BYTES || str_contains($dxf, "\0") || preg_match('/[^\x00-\x7F]/', $dxf) === 1) {
             throw new InvalidArgumentException('DXF must be ASCII text no larger than 1 MiB.');
         }
 
@@ -34,10 +36,16 @@ final class DxfTakeoffPrototype
         $section = '';
         $record = null;
         $units = null;
+        $version = null;
         $headerVariable = null;
+        $hasEntities = false;
         $ended = false;
 
         for ($i = 0; $i < count($lines); $i += 2) {
+            if (intdiv($i, 2) >= self::MAX_GROUP_PAIRS) {
+                throw new InvalidArgumentException('DXF exceeds the supported group-pair limit.');
+            }
+
             $code = trim($lines[$i]);
             $value = trim($lines[$i + 1]);
             if ($code === '' || ! ctype_digit($code) || (int) $code > 1071 || $ended) {
@@ -76,9 +84,13 @@ final class DxfTakeoffPrototype
 
             if ($section === '?' && $code === 2 && $value !== '') {
                 $section = $value;
+                $hasEntities = $hasEntities || $section === 'ENTITIES';
             } elseif ($section === 'HEADER' && $record === null) {
                 if ($code === 9) {
                     $headerVariable = $value;
+                } elseif ($headerVariable === '$ACADVER' && $code === 1) {
+                    $version = $value;
+                    $headerVariable = null;
                 } elseif ($headerVariable === '$INSUNITS' && $code === 70) {
                     $units = $value;
                     $headerVariable = null;
@@ -94,13 +106,17 @@ final class DxfTakeoffPrototype
             throw new InvalidArgumentException('Missing DXF EOF.');
         }
 
-        return ['units' => $units, 'records' => $records];
+        if (! $hasEntities) {
+            throw new InvalidArgumentException('DXF is missing its ENTITIES section.');
+        }
+
+        return ['units' => $units, 'version' => $version, 'records' => $records];
     }
 
     /**
      * Calculate an explicitly selected model-space LINE, not a material quantity.
      *
-     * @param  array{units: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}  $drawing
+     * @param  array{units: ?string, version: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}  $drawing
      * @return array{description: string, quantity: float, unit: string, source_handle: string, source_pair: int, layer: ?string, metres_per_drawing_unit: float}
      */
     public function measureLine(array $drawing, string $handle, float $metresPerDrawingUnit): array

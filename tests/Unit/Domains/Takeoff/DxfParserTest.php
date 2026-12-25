@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use App\Domains\Sales\Services\DxfTakeoffPrototype;
+use App\Domains\Takeoff\Services\DxfParser;
 
 function sampleDxf(): string
 {
@@ -21,7 +21,7 @@ function sampleDxf(): string
 }
 
 test('extracts source records and measures an explicitly selected line', function () {
-    $prototype = new DxfTakeoffPrototype;
+    $prototype = new DxfParser;
     $drawing = $prototype->parse(sampleDxf());
 
     expect($drawing['units'])->toBe('4')
@@ -38,13 +38,15 @@ test('extracts source records and measures an explicitly selected line', functio
 });
 
 test('rejects invalid input and unsafe selections', function () {
-    $prototype = new DxfTakeoffPrototype;
+    $prototype = new DxfParser;
     $drawing = $prototype->parse(sampleDxf());
 
     foreach ([
         fn () => $prototype->parse("0\nSECTION\n2\nENTITIES\n"),
         fn () => $prototype->parse("0\nEOF\n0\nEOF\n"),
         fn () => $prototype->parse(str_repeat('x', 1_048_577)),
+        fn () => $prototype->parse(sampleDxf().'é'),
+        fn () => $prototype->parse("0\nSECTION\n2\nENTITIES\n0\nLINE\n".str_repeat("9\nX\n", 25_001)."0\nENDSEC\n0\nEOF\n"),
         fn () => $prototype->parse("0\nEOF\n\0"),
         fn () => $prototype->measureLine($drawing, '11', 1),
         fn () => $prototype->measureLine($drawing, 'missing', 1),
@@ -56,7 +58,7 @@ test('rejects invalid input and unsafe selections', function () {
 });
 
 test('rejects paper-space, 3D, ambiguous and duplicate line entities', function () {
-    $prototype = new DxfTakeoffPrototype;
+    $prototype = new DxfParser;
     $drawing = $prototype->parse(sampleDxf());
 
     foreach ([

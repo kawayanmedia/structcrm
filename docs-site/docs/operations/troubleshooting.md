@@ -33,11 +33,17 @@ deploys.
 
 ## Invitations never arrive
 
-1. Is a queue worker running? `php artisan queue:work` or check Supervisor.
+1. Is the default queue worker running? `php artisan queue:work --queue=default` or check Supervisor.
 2. Is `QUEUE_CONNECTION=sync` for development? Then mail is sent inline.
 3. Is `MAIL_MAILER=log`? Then the email is only in `storage/logs/laravel.log`.
 4. Is `APP_URL` correct? Signed links are built from it.
 5. Check `failed_jobs` — `php artisan queue:failed`.
+
+## CAD imports stay queued
+
+Check that a separate worker is consuming `cad-parsing`:
+`php artisan queue:work --queue=cad-parsing --tries=3 --timeout=20 --memory=128`.
+DXF imports are resource-limited and are not processed by a worker consuming only `default`.
 
 ## Marketing emails never send
 
