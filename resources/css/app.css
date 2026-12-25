@@ -46,3 +46,25 @@
 [x-cloak] {
     display: none !important;
 }
+
+.cad-canvas {
+    background-color: #0b1220;
+    background-image:
+        linear-gradient(rgb(148 163 184 / 8%) 1px, transparent 1px),
+        linear-gradient(90deg, rgb(148 163 184 / 8%) 1px, transparent 1px);
+    background-size: 32px 32px;
+    touch-action: none;
+}
+
+.cad-entity {
+    cursor: pointer;
+}
+
+.cad-entity-linked {
+    stroke: #34d399 !important;
+}
+
+.cad-entity-selected {
+    stroke: #ffffff !important;
+    stroke-width: 3 !important;
+}

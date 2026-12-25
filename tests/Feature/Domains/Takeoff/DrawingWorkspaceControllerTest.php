@@ -89,7 +89,8 @@ test('DXF originals are stored privately with integrity metadata and duplicate r
         ->and($drawing->checksum)->toBe(hash('sha256', sampleTakeoffDxf()))
         ->and($drawing->parse_status)->toBe(Drawing::STATUS_QUEUED)
         ->and($drawing->uploaded_by)->toBe($user->id)
-        ->and($first->json('storage_path'))->toBeNull();
+        ->and($first->json('storage_path'))->toBeNull()
+        ->and($first->json('inspector_url'))->toContain('/takeoff-drawings/'.$drawing->uuid.'/inspector');
 
     $this->post('/api/takeoff-workspaces/'.$workspace->uuid.'/drawings', [
         'title' => 'Ground floor',
@@ -142,6 +143,11 @@ test('PDF and image uploads use the review fallback and malformed DXF receives a
         'file' => UploadedFile::fake()->createWithContent('plan.pdf', "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF"),
     ])->assertCreated();
     expect($pdfResponse->json('parse_status'))->toBe(Drawing::STATUS_REVIEW_REQUIRED);
+    $pdfDrawing = Drawing::query()->findOrFail($pdfResponse->json('id'));
+    $this->get('/takeoff-drawings/'.$pdfDrawing->uuid.'/preview')
+        ->assertOk()
+        ->assertHeader('content-type', 'application/pdf')
+        ->assertHeader('x-content-type-options', 'nosniff');
 
     $image = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', true);
     $imageResponse = $this->post('/api/takeoff-workspaces/'.$workspace->uuid.'/drawings', [
@@ -149,6 +155,10 @@ test('PDF and image uploads use the review fallback and malformed DXF receives a
         'file' => UploadedFile::fake()->createWithContent('thumbnail.png', $image),
     ])->assertCreated();
     expect($imageResponse->json('parse_status'))->toBe(Drawing::STATUS_REVIEW_REQUIRED);
+    $imageDrawing = Drawing::query()->findOrFail($imageResponse->json('id'));
+    $this->get('/takeoff-drawings/'.$imageDrawing->uuid.'/preview')
+        ->assertOk()
+        ->assertHeader('content-type', 'image/png');
 
     $invalidDxfResponse = $this->post('/api/takeoff-workspaces/'.$workspace->uuid.'/drawings', [
         'title' => 'Broken plan',
@@ -217,6 +227,12 @@ test('only authorized tenant users can list, download, or retry drawings', funct
     $this->getJson('/api/takeoff-drawings/'.$drawingB->uuid)->assertNotFound();
     $this->get('/api/takeoff-drawings/'.$drawingB->uuid.'/download')->assertNotFound();
     $this->postJson('/api/takeoff-drawings/'.$drawingB->uuid.'/retry')->assertNotFound();
+    $this->get('/takeoff-drawings/'.$drawingB->uuid.'/inspector')->assertNotFound();
+    $this->get('/takeoff-drawings/'.$drawingB->uuid.'/preview')->assertNotFound();
+    $this->postJson('/takeoff-drawings/'.$drawingB->uuid.'/units', [
+        'unit' => 'mm',
+        'metres_per_unit' => 0.001,
+    ])->assertNotFound();
     $this->post('/api/takeoff-workspaces/'.$workspaceB->uuid.'/drawings', [
         'title' => 'Unauthorized upload',
         'file' => UploadedFile::fake()->createWithContent('unauthorized.dxf', sampleTakeoffDxf()),
@@ -241,9 +257,72 @@ test('DXF parsing captures format version and unresolved external dependencies',
     expect($drawing->refresh()->parse_status)->toBe(Drawing::STATUS_COMPLETE)
         ->and($drawing->format_version)->toBe('AC1027')
         ->and($drawing->metadata['units'])->toBe('4')
+        ->and($drawing->metadata['inspection']['unit'])->toBe('mm')
+        ->and($drawing->metadata['inspection']['unit_confirmed'])->toBeFalse()
+        ->and($drawing->metadata['inspection']['entities'][0]['handle'])->toBe('10')
+        ->and($drawing->metadata['inspection']['extents'])->toEqual([
+            'min_x' => 0,
+            'min_y' => 0,
+            'max_x' => 3,
+            'max_y' => 4,
+        ])
         ->and($drawing->dependencies)->toBe([
             ['type' => 'xref', 'reference' => 'external.dxf', 'status' => 'missing'],
         ]);
+});
+
+test('the inspector confirms units against an authorized source revision', function () {
+    Storage::fake('local');
+    Queue::fake();
+
+    $company = Company::factory()->create();
+    $user = User::factory()->create(['company_id' => $company->id]);
+    $workspace = createTakeoffWorkspace($company, $user);
+    $this->actingAs($user);
+
+    $firstResponse = $this->post('/api/takeoff-workspaces/'.$workspace->uuid.'/drawings', [
+        'title' => 'Floor plan',
+        'file' => UploadedFile::fake()->createWithContent('floor-plan.dxf', sampleTakeoffDxf()),
+    ])->assertCreated();
+    $firstRevision = Drawing::query()->findOrFail($firstResponse->json('id'));
+    (new ProcessDrawingImport($firstRevision->id, $company->id))->handle(new DxfParser);
+
+    $secondResponse = $this->post('/api/takeoff-workspaces/'.$workspace->uuid.'/drawings', [
+        'title' => 'Floor plan',
+        'drawing_uuid' => $firstRevision->drawing_group_uuid,
+        'file' => UploadedFile::fake()->createWithContent('floor-plan-rev2.dxf', sampleTakeoffDxf()),
+    ])->assertCreated();
+    $secondRevision = Drawing::query()->findOrFail($secondResponse->json('id'));
+    (new ProcessDrawingImport($secondRevision->id, $company->id))->handle(new DxfParser);
+
+    $this->get('/takeoff-drawings/'.$secondRevision->uuid.'/inspector')
+        ->assertOk()
+        ->assertSee('Entity properties')
+        ->assertSee('Revision 2');
+
+    $this->postJson('/takeoff-drawings/'.$secondRevision->uuid.'/units', [
+        'unit' => 'ft',
+        'metres_per_unit' => 0.3048,
+    ])->assertOk()
+        ->assertJsonPath('drawing_uuid', $secondRevision->uuid)
+        ->assertJsonPath('revision_number', 2)
+        ->assertJsonPath('inspection.unit_label', 'Feet')
+        ->assertJsonPath('inspection.unit_confirmed', true);
+
+    $this->postJson('/takeoff-drawings/'.$firstRevision->uuid.'/units', [
+        'unit' => 'custom',
+        'unit_label' => 'site unit',
+        'metres_per_unit' => 1,
+    ])->assertOk()
+        ->assertJsonPath('revision_number', 1);
+
+    expect($secondRevision->refresh()->metadata['inspection']['metres_per_unit'])->toBe(0.3048)
+        ->and($firstRevision->refresh()->metadata['inspection']['unit_label'])->toBe('site unit');
+
+    $this->postJson('/takeoff-drawings/'.$secondRevision->uuid.'/units', [
+        'unit' => 'mm',
+        'metres_per_unit' => '1e999',
+    ])->assertUnprocessable();
 });
 
 test('a tenant can download its own original without serving it inline', function () {

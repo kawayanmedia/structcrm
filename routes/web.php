@@ -1,6 +1,7 @@
 <?php
 
 use App\Domains\Finance\Controllers\BoqImportController;
+use App\Domains\Takeoff\Controllers\DrawingController;
 use App\Http\Controllers\Auth\ClientAuthenticatedSessionController;
 use App\Http\Controllers\MarketingUnsubscribeController;
 use Illuminate\Support\Facades\Route;
@@ -92,6 +93,12 @@ Route::middleware('auth')->group(function () {
     Route::livewire('estimates', 'estimates.index')->name('estimates.index');
     Route::livewire('estimates/create', 'estimates.create')->name('estimates.create');
     Route::livewire('estimates/{estimate}/edit', 'estimates.edit')->name('estimates.edit');
+    Route::livewire('takeoff-drawings/{drawing}/inspector', 'takeoff.inspector')->name('takeoff-drawings.inspector');
+    Route::get('takeoff-drawings/{drawing}/preview', [DrawingController::class, 'preview'])
+        ->name('takeoff-drawings.preview');
+    Route::post('takeoff-drawings/{drawing}/units', [DrawingController::class, 'confirmUnits'])
+        ->middleware('throttle:20,1')
+        ->name('takeoff-drawings.confirm-units');
 
     Route::livewire('marketing/campaigns', 'marketing.campaigns.index')->name('marketing.campaigns.index');
     Route::livewire('marketing/campaigns/create', 'marketing.campaigns.create')->name('marketing.campaigns.create');

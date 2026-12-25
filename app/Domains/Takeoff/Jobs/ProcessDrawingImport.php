@@ -99,12 +99,17 @@ class ProcessDrawingImport implements ShouldBeUniqueUntilProcessing, ShouldQueue
 
                 return;
             }
+            $linkedCandidateHandles = array_values(array_filter(
+                $drawing->metadata['linked_candidate_handles'] ?? [],
+                'is_string',
+            ));
 
             $drawing->update([
                 'format_version' => $parsed['version'],
                 'metadata' => array_merge($drawing->metadata ?? [], [
                     'units' => $parsed['units'],
                     'record_count' => count($parsed['records']),
+                    'inspection' => $parser->inspect($parsed, $linkedCandidateHandles),
                 ]),
                 'dependencies' => $this->dependencies($parsed['records']),
                 'parse_status' => Drawing::STATUS_COMPLETE,
