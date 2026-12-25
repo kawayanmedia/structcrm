@@ -15,6 +15,32 @@ final class DxfParser
 
     private const MAX_GROUP_PAIRS = 25_000;
 
+    private const MAX_INSPECTED_ENTITIES = 5_000;
+
+    private const UNITS = [
+        '0' => ['unit' => 'custom', 'label' => 'Unspecified', 'metres_per_unit' => null],
+        '1' => ['unit' => 'in', 'label' => 'Inches', 'metres_per_unit' => 0.0254],
+        '2' => ['unit' => 'ft', 'label' => 'Feet', 'metres_per_unit' => 0.3048],
+        '3' => ['unit' => 'mi', 'label' => 'Miles', 'metres_per_unit' => 1609.344],
+        '4' => ['unit' => 'mm', 'label' => 'Millimeters', 'metres_per_unit' => 0.001],
+        '5' => ['unit' => 'cm', 'label' => 'Centimeters', 'metres_per_unit' => 0.01],
+        '6' => ['unit' => 'm', 'label' => 'Meters', 'metres_per_unit' => 1.0],
+        '7' => ['unit' => 'km', 'label' => 'Kilometers', 'metres_per_unit' => 1000.0],
+        '8' => ['unit' => 'microin', 'label' => 'Microinches', 'metres_per_unit' => 0.0000000254],
+        '9' => ['unit' => 'mil', 'label' => 'Mils', 'metres_per_unit' => 0.0000254],
+        '10' => ['unit' => 'yd', 'label' => 'Yards', 'metres_per_unit' => 0.9144],
+        '11' => ['unit' => 'angstrom', 'label' => 'Angstroms', 'metres_per_unit' => 0.0000000001],
+        '12' => ['unit' => 'nm', 'label' => 'Nanometers', 'metres_per_unit' => 0.000000001],
+        '13' => ['unit' => 'micron', 'label' => 'Microns', 'metres_per_unit' => 0.000001],
+        '14' => ['unit' => 'dm', 'label' => 'Decimeters', 'metres_per_unit' => 0.1],
+        '15' => ['unit' => 'dam', 'label' => 'Decameters', 'metres_per_unit' => 10.0],
+        '16' => ['unit' => 'hm', 'label' => 'Hectometers', 'metres_per_unit' => 100.0],
+        '17' => ['unit' => 'gm', 'label' => 'Gigameters', 'metres_per_unit' => 1_000_000_000.0],
+        '18' => ['unit' => 'au', 'label' => 'Astronomical units', 'metres_per_unit' => 149_597_870_700.0],
+        '19' => ['unit' => 'ly', 'label' => 'Light years', 'metres_per_unit' => 9_460_730_472_580_800.0],
+        '20' => ['unit' => 'pc', 'label' => 'Parsecs', 'metres_per_unit' => 30_856_775_814_913_672.0],
+    ];
+
     /**
      * @return array{units: ?string, version: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}
      */
@@ -114,6 +140,146 @@ final class DxfParser
     }
 
     /**
+     * @param  array{units: ?string, version: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}  $drawing
+     * @return array{unit: string, unit_label: string, metres_per_unit: ?float, unit_confirmed: bool, layers: list<array{name: string, color: ?int, visible: bool}>, layouts: list<string>, entities: list<array{type: string, handle: ?string, layer: string, space: string, source_pair: int, geometry: array<string, mixed>, properties: array<string, list<string>>, linked_candidate: bool}>, extents: ?array{min_x: float, min_y: float, max_x: float, max_y: float}, unsupported: array<string, int>, warnings: list<string>, entity_count: int, truncated: bool}
+     */
+    public function inspect(array $drawing): array
+    {
+        $unit = self::UNITS[$drawing['units'] ?? '0'] ?? self::UNITS['0'];
+        $layers = [];
+        foreach ($drawing['records'] as $record) {
+            if ($record['section'] !== 'TABLES' || $record['type'] !== 'LAYER') {
+                continue;
+            }
+
+            $name = $record['groups'][2][0] ?? '0';
+            $flags = (int) ($record['groups'][70][0] ?? 0);
+            $layers[$name] = [
+                'name' => $name,
+                'color' => isset($record['groups'][62][0]) ? (int) $record['groups'][62][0] : null,
+                'visible' => ($flags & 1) === 0 && ((int) ($record['groups'][62][0] ?? 1)) >= 0,
+            ];
+        }
+        $layers['0'] ??= ['name' => '0', 'color' => null, 'visible' => true];
+
+        $layouts = ['Model'];
+        $entities = [];
+        $unsupported = [];
+        $warnings = [];
+        $coordinates = [];
+        $seenHandles = [];
+        $entityCount = 0;
+        $truncated = false;
+        $supportedTypes = ['LINE', 'LWPOLYLINE', 'POLYLINE', 'ARC', 'CIRCLE', 'HATCH', 'INSERT', 'DIMENSION', 'TEXT', 'MTEXT'];
+
+        foreach ($drawing['records'] as $index => $record) {
+            if ($record['section'] !== 'ENTITIES' || in_array($record['type'], ['VERTEX', 'SEQEND'], true)) {
+                continue;
+            }
+
+            $type = $record['type'];
+            if (! in_array($type, $supportedTypes, true)) {
+                $unsupported[$type] = ($unsupported[$type] ?? 0) + 1;
+
+                continue;
+            }
+
+            if ($entityCount >= self::MAX_INSPECTED_ENTITIES) {
+                $truncated = true;
+
+                continue;
+            }
+            $entityCount++;
+
+            $groups = $record['groups'];
+            $handle = $groups[5][0] ?? null;
+            if ($handle === null) {
+                $warnings[] = "A {$type} entity at source pair {$record['pair']} has no handle.";
+            } elseif (isset($seenHandles[$handle])) {
+                $warnings[] = "Duplicate entity handle {$handle}.";
+            } else {
+                $seenHandles[$handle] = true;
+            }
+
+            $layer = $groups[8][0] ?? '0';
+            $layers[$layer] ??= ['name' => $layer, 'color' => null, 'visible' => true];
+            $space = $groups[410][0] ?? (((int) ($groups[67][0] ?? 0)) === 1 ? 'Layout' : 'Model');
+            if ($space !== 'Model' && ! in_array($space, $layouts, true)) {
+                $layouts[] = $space;
+            }
+
+            $polylinePoints = [];
+            if ($type === 'POLYLINE') {
+                for ($vertexIndex = $index + 1; isset($drawing['records'][$vertexIndex]); $vertexIndex++) {
+                    $vertex = $drawing['records'][$vertexIndex];
+                    if ($vertex['section'] !== 'ENTITIES' || $vertex['type'] === 'SEQEND') {
+                        break;
+                    }
+                    if ($vertex['type'] === 'VERTEX') {
+                        $point = $this->point($vertex['groups'], 10, 20);
+                        if ($point !== null) {
+                            $polylinePoints[] = $point;
+                        }
+                    }
+                }
+            }
+
+            $geometry = $this->geometry($type, $groups, $polylinePoints);
+            foreach ($this->geometryPoints($geometry) as $point) {
+                $coordinates[] = $point;
+            }
+
+            $properties = [];
+            foreach ($groups as $code => $values) {
+                $properties[(string) $code] = array_map(
+                    static fn (string $value): string => mb_substr($value, 0, 240),
+                    array_slice($values, 0, 20),
+                );
+            }
+
+            $entities[] = [
+                'type' => $type,
+                'handle' => $handle,
+                'layer' => $layer,
+                'space' => $space,
+                'source_pair' => $record['pair'],
+                'geometry' => $geometry,
+                'properties' => $properties,
+                'linked_candidate' => false,
+            ];
+        }
+
+        if ($truncated) {
+            $warnings[] = 'Only the first 5,000 supported entities are shown.';
+        }
+        foreach ($unsupported as $type => $count) {
+            $warnings[] = "{$count} unsupported {$type} entities are not rendered.";
+        }
+        if ($unit['metres_per_unit'] === null) {
+            $warnings[] = 'Drawing units are unspecified. Confirm the unit and scale before using measurements.';
+        } else {
+            $warnings[] = 'Drawing units were detected from the DXF header. Confirm the unit and scale before using measurements.';
+        }
+
+        $extents = $this->extents($coordinates);
+
+        return [
+            'unit' => $unit['unit'],
+            'unit_label' => $unit['label'],
+            'metres_per_unit' => $unit['metres_per_unit'],
+            'unit_confirmed' => false,
+            'layers' => array_values($layers),
+            'layouts' => $layouts,
+            'entities' => $entities,
+            'extents' => $extents,
+            'unsupported' => $unsupported,
+            'warnings' => array_values(array_unique($warnings)),
+            'entity_count' => $entityCount,
+            'truncated' => $truncated,
+        ];
+    }
+
+    /**
      * Calculate an explicitly selected model-space LINE, not a material quantity.
      *
      * @param  array{units: ?string, version: ?string, records: list<array{section: string, type: string, pair: int, groups: array<int, list<string>>}>}  $drawing
@@ -167,6 +333,124 @@ final class DxfParser
             'source_pair' => $record['pair'],
             'layer' => $groups[8][0] ?? null,
             'metres_per_drawing_unit' => $metresPerDrawingUnit,
+        ];
+    }
+
+    /**
+     * @param  array<int, list<string>>  $groups
+     * @param  list<array{x: float, y: float}>  $polylinePoints
+     * @return array<string, mixed>
+     */
+    private function geometry(string $type, array $groups, array $polylinePoints): array
+    {
+        $points = match ($type) {
+            'LINE' => array_values(array_filter([
+                $this->point($groups, 10, 20),
+                $this->point($groups, 11, 21),
+            ])),
+            'LWPOLYLINE', 'HATCH' => $this->repeatedPoints($groups, 10, 20),
+            'POLYLINE' => $polylinePoints,
+            'DIMENSION' => array_values(array_filter(array_map(
+                fn (int $code): ?array => $this->point($groups, $code, $code + 10),
+                [10, 11, 13, 14, 15, 16],
+            ))),
+            default => array_values(array_filter([$this->point($groups, 10, 20)])),
+        };
+        $center = in_array($type, ['ARC', 'CIRCLE'], true) ? $this->point($groups, 10, 20) : null;
+        $radius = isset($groups[40][0]) && is_numeric($groups[40][0]) && is_finite((float) $groups[40][0])
+            ? max(0.0, (float) $groups[40][0])
+            : null;
+
+        return [
+            'points' => $points,
+            'center' => $center,
+            'radius' => $radius,
+            'start_angle' => isset($groups[50][0]) && is_numeric($groups[50][0]) ? (float) $groups[50][0] : null,
+            'end_angle' => isset($groups[51][0]) && is_numeric($groups[51][0]) ? (float) $groups[51][0] : null,
+            'closed' => in_array($type, ['LWPOLYLINE', 'POLYLINE', 'HATCH'], true)
+                && (((int) ($groups[70][0] ?? 0) & 1) === 1 || $type === 'HATCH'),
+            'text' => mb_substr(implode('', array_merge($groups[3] ?? [], $groups[1] ?? [])), 0, 4000),
+            'block_name' => $groups[2][0] ?? null,
+        ];
+    }
+
+    /**
+     * @param  array<int, list<string>>  $groups
+     * @return array{x: float, y: float}|null
+     */
+    private function point(array $groups, int $xCode, int $yCode): ?array
+    {
+        $x = $groups[$xCode][0] ?? null;
+        $y = $groups[$yCode][0] ?? null;
+        if (! is_string($x) || ! is_string($y) || ! is_numeric($x) || ! is_numeric($y)
+            || ! is_finite((float) $x) || ! is_finite((float) $y)) {
+            return null;
+        }
+
+        return ['x' => (float) $x, 'y' => (float) $y];
+    }
+
+    /**
+     * @param  array<int, list<string>>  $groups
+     * @return list<array{x: float, y: float}>
+     */
+    private function repeatedPoints(array $groups, int $xCode, int $yCode): array
+    {
+        $points = [];
+        foreach ($groups[$xCode] ?? [] as $index => $x) {
+            $y = $groups[$yCode][$index] ?? null;
+            if (! is_string($y) || ! is_numeric($x) || ! is_numeric($y)
+                || ! is_finite((float) $x) || ! is_finite((float) $y)) {
+                continue;
+            }
+            $points[] = ['x' => (float) $x, 'y' => (float) $y];
+        }
+
+        return $points;
+    }
+
+    /**
+     * @param  array<string, mixed>  $geometry
+     * @return list<array{x: float, y: float}>
+     */
+    private function geometryPoints(array $geometry): array
+    {
+        $points = $geometry['points'];
+        $center = $geometry['center'];
+        $radius = $geometry['radius'];
+
+        if (is_array($center) && is_float($radius) && $radius > 0) {
+            $points[] = ['x' => $center['x'] - $radius, 'y' => $center['y'] - $radius];
+            $points[] = ['x' => $center['x'] + $radius, 'y' => $center['y'] + $radius];
+            if ($geometry['start_angle'] !== null && $geometry['end_angle'] !== null) {
+                foreach ([$geometry['start_angle'], $geometry['end_angle']] as $angle) {
+                    $radians = deg2rad($angle);
+                    $points[] = [
+                        'x' => $center['x'] + cos($radians) * $radius,
+                        'y' => $center['y'] + sin($radians) * $radius,
+                    ];
+                }
+            }
+        }
+
+        return $points;
+    }
+
+    /**
+     * @param  list<array{x: float, y: float}>  $points
+     * @return array{min_x: float, min_y: float, max_x: float, max_y: float}|null
+     */
+    private function extents(array $points): ?array
+    {
+        if ($points === []) {
+            return null;
+        }
+
+        return [
+            'min_x' => min(array_column($points, 'x')),
+            'min_y' => min(array_column($points, 'y')),
+            'max_x' => max(array_column($points, 'x')),
+            'max_y' => max(array_column($points, 'y')),
         ];
     }
 }

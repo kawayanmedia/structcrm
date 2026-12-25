@@ -105,6 +105,7 @@ class ProcessDrawingImport implements ShouldBeUniqueUntilProcessing, ShouldQueue
                 'metadata' => array_merge($drawing->metadata ?? [], [
                     'units' => $parsed['units'],
                     'record_count' => count($parsed['records']),
+                    'inspection' => $parser->inspect($parsed),
                 ]),
                 'dependencies' => $this->dependencies($parsed['records']),
                 'parse_status' => Drawing::STATUS_COMPLETE,
